@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 30
     storage_dir: str = "uploads"
+    groq_api_key: str = ""
 
 
 settings = Settings()
