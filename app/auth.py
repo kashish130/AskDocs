@@ -1,16 +1,19 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.db import get_db
 from app.models import User
+from app.ratelimit import LoginThrottle
 from app.security import (
+    burn_password_check,
     create_access_token,
     decode_access_token,
     hash_password,
@@ -20,6 +23,7 @@ from app.security import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 bearer = HTTPBearer()
 DbSession = Annotated[AsyncSession, Depends(get_db)]
+login_throttle = LoginThrottle(settings.login_max_failures, settings.login_lockout_seconds)
 
 
 class Credentials(BaseModel):
@@ -52,10 +56,23 @@ async def signup(body: Credentials, db: DbSession) -> User:
 
 
 @router.post("/login", response_model=TokenOut)
-async def login(body: Credentials, db: DbSession) -> TokenOut:
-    user = await db.scalar(select(User).where(User.email == body.email.lower()))
+async def login(body: Credentials, db: DbSession, request: Request) -> TokenOut:
+    email = body.email.lower()
+    # Per email AND client address: a stranger cannot lock you out from everywhere.
+    throttle_key = f"{email}|{request.client.host if request.client else '-'}"
+    if (wait := login_throttle.retry_after(throttle_key)) is not None:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many failed logins, try again later",
+            headers={"Retry-After": str(wait)},
+        )
+    user = await db.scalar(select(User).where(User.email == email))
+    if user is None:
+        burn_password_check(body.password)
     if user is None or not verify_password(body.password, user.password_hash):
+        login_throttle.failed(throttle_key)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong email or password")
+    login_throttle.succeeded(throttle_key)
     return TokenOut(access_token=create_access_token(str(user.id)))
 
 
@@ -64,7 +81,10 @@ async def get_current_user(
     db: DbSession,
 ) -> User:
     user_id = decode_access_token(creds.credentials)
-    user = await db.get(User, uuid.UUID(user_id)) if user_id else None
+    try:
+        user = await db.get(User, uuid.UUID(user_id)) if user_id else None
+    except ValueError:  # "sub" is not a UUID
+        user = None
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
     return user

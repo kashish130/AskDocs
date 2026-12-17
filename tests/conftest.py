@@ -9,6 +9,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.auth import login_throttle
 from app.config import settings
 from app.db import get_db
 from app.main import app
@@ -21,6 +22,11 @@ RLS_TEST_DB = "askdocs_rls_test"
 # A test that needs the real models uses the `real_models` fixture.
 settings.embedding_backend = "fake"
 settings.llm_backend = "fake"
+
+
+@pytest.fixture(autouse=True)
+def _reset_login_throttle() -> None:
+    login_throttle.reset()
 
 
 @pytest.fixture

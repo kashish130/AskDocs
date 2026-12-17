@@ -2,9 +2,9 @@ import hashlib
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +12,7 @@ from app.config import settings
 from app.db import get_db
 from app.ingest import ingest_document
 from app.models import Document, DocumentChunk
-from app.permissions import OrgMember, TenantDb
+from app.permissions import OrgContext, OrgMember, TenantDb
 from app.storage import Storage, get_storage
 from app.usage import enforce_document_limit, record_upload
 
@@ -26,6 +26,9 @@ ALLOWED_CONTENT_TYPES = {
     "text/markdown",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+# The first bytes of a file reveal its real type, whatever the client claims.
+MAGIC_BYTES = {"application/pdf": b"%PDF-", DOCX: b"PK\x03\x04"}
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25MB
 CHUNK_SIZE = 64 * 1024  # 64KB
 
@@ -72,13 +75,19 @@ async def upload_document(
         size_bytes += len(block)
         if size_bytes > MAX_UPLOAD_BYTES:
             raise HTTPException(
-                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status.HTTP_413_CONTENT_TOO_LARGE,
                 f"File exceeds maximum size of {MAX_UPLOAD_BYTES} bytes",
             )
         hasher.update(block)
         parts.append(block)
     data = b"".join(parts)
     content_hash = hasher.hexdigest()
+    magic = MAGIC_BYTES.get(content_type)
+    if magic is not None and not data.startswith(magic):
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            f"Unsupported file type: the file content is not {content_type}",
+        )
 
     # --- 3. Decide the id first, then store the file ---
     document_id = uuid.uuid4()
@@ -170,3 +179,29 @@ async def list_document_chunks(
     return [
         ChunkOut(chunk_index=chunk.chunk_index, text=chunk.text) for chunk in result.scalars().all()
     ]
+
+
+def _may_delete(ctx: OrgContext, document: Document) -> bool:
+    return ctx.role == "owner" or document.uploaded_by == ctx.user.id
+
+
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_document(
+    document_id: uuid.UUID,
+    ctx: OrgMember,
+    db: TenantDb,
+    storage: StorageDep,
+) -> Response:
+    """Owners may delete any document; members only the ones they uploaded."""
+    document = await _get_org_document(db, ctx.org.id, document_id)
+    if not _may_delete(ctx, document):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the uploader or an owner may delete")
+    storage_key = document.storage_key
+    # Chunks go with it (ON DELETE CASCADE).
+    await db.execute(
+        delete(Document).where(Document.id == document.id, Document.organization_id == ctx.org.id)
+    )
+    await db.commit()
+    # Remove the file only after the row is gone: a failed commit must not lose the file.
+    await storage.delete(storage_key)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
