@@ -30,8 +30,10 @@ _WORD = re.compile(r"[a-z0-9]+")
 
 
 def content_words(text: str) -> list[str]:
-    """Lower-case words with common filler words removed."""
-    return [w for w in _WORD.findall(text.lower()) if w not in STOPWORDS]
+    """Lower-case words, without filler words and one-letter fragments (digits stay)."""
+    return [
+        w for w in _WORD.findall(text.lower()) if w not in STOPWORDS and (len(w) > 1 or w.isdigit())
+    ]
 
 
 class Embedder(Protocol):

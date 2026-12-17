@@ -1,11 +1,28 @@
+"""Find the chunks that best match a question: hybrid search.
+
+Two searches run side by side, like asking two librarians:
+- vector search (pgvector): finds chunks with a similar MEANING;
+- keyword search (Postgres full text): finds chunks that share exact WORDS
+  (names, codes, numbers that embeddings tend to blur).
+Their ranked lists are merged with Reciprocal Rank Fusion (RRF): a chunk scores
+1 / (60 + its rank) in each list it appears in, and the scores are added up.
+
+Every query filters on organization_id explicitly (defence in depth, on top of RLS).
+"""
+
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.embeddings import embed_texts
+from app.config import settings
+from app.embeddings import content_words, embed_texts
 from app.models import Document, DocumentChunk
+
+RRF_K = 60
+MAX_QUERY_WORDS = 32
 
 
 @dataclass
@@ -15,7 +32,104 @@ class RetrievalChunk:
     document_filename: str
     chunk_index: int
     chunk_text: str
-    distance: float
+    score: float = 0.0  # fused RRF score: higher is better
+    distance: float | None = None  # cosine distance, if the vector search found it
+    keyword_rank: float | None = None  # ts_rank_cd, if the keyword search found it
+
+    @property
+    def is_relevant(self) -> bool:
+        """Close enough in meaning, or shares words with the question."""
+        if self.keyword_rank is not None:
+            return True
+        return self.distance is not None and self.distance <= settings.max_vector_distance
+
+
+def keyword_query(question: str) -> str | None:
+    """Build an OR tsquery ("pro | plan | cost") from the question's content words.
+
+    Only [a-z0-9] words get through, so the user cannot inject tsquery operators.
+    """
+    words = list(dict.fromkeys(content_words(question)))[:MAX_QUERY_WORDS]
+    return " | ".join(words) or None
+
+
+def _base_select(org_id: uuid.UUID, *extra: Any) -> Select[Any]:
+    return (
+        select(
+            DocumentChunk.id.label("chunk_id"),
+            DocumentChunk.document_id.label("document_id"),
+            Document.filename.label("document_filename"),
+            DocumentChunk.chunk_index.label("chunk_index"),
+            DocumentChunk.text.label("chunk_text"),
+            *extra,
+        )
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            DocumentChunk.organization_id == org_id,
+            Document.organization_id == org_id,
+            Document.status == "ready",
+        )
+    )
+
+
+def _to_chunk(row: Any) -> RetrievalChunk:
+    return RetrievalChunk(
+        chunk_id=row.chunk_id,
+        document_id=row.document_id,
+        document_filename=row.document_filename,
+        chunk_index=row.chunk_index,
+        chunk_text=row.chunk_text,
+    )
+
+
+async def _vector_search(
+    db: AsyncSession, org_id: uuid.UUID, question: str, limit: int
+) -> list[tuple[RetrievalChunk, float]]:
+    [query_vector] = await embed_texts([question])
+    distance = DocumentChunk.embedding.cosine_distance(query_vector)
+    result = await db.execute(
+        _base_select(org_id, distance.label("distance"))
+        .where(DocumentChunk.embedding.is_not(None))
+        .order_by(distance)
+        .limit(limit)
+    )
+    return [(_to_chunk(row), float(row.distance)) for row in result]
+
+
+async def _keyword_search(
+    db: AsyncSession, org_id: uuid.UUID, question: str, limit: int
+) -> list[tuple[RetrievalChunk, float]]:
+    query_text = keyword_query(question)
+    if query_text is None:
+        return []
+    tsquery = func.to_tsquery("english", query_text)
+    rank = func.ts_rank_cd(DocumentChunk.search_vector, tsquery)
+    result = await db.execute(
+        _base_select(org_id, rank.label("rank"))
+        .where(DocumentChunk.search_vector.op("@@")(tsquery))
+        .order_by(rank.desc(), DocumentChunk.chunk_index)
+        .limit(limit)
+    )
+    return [(_to_chunk(row), float(row.rank)) for row in result]
+
+
+def rrf_fuse(
+    vector_hits: list[tuple[RetrievalChunk, float]],
+    keyword_hits: list[tuple[RetrievalChunk, float]],
+    k: int,
+) -> list[RetrievalChunk]:
+    """Merge two ranked lists with Reciprocal Rank Fusion and keep the top k."""
+    merged: dict[uuid.UUID, RetrievalChunk] = {}
+    for rank, (chunk, distance) in enumerate(vector_hits, start=1):
+        item = merged.setdefault(chunk.chunk_id, chunk)
+        item.distance = distance
+        item.score += 1.0 / (RRF_K + rank)
+    for rank, (chunk, keyword_rank) in enumerate(keyword_hits, start=1):
+        item = merged.setdefault(chunk.chunk_id, chunk)
+        item.keyword_rank = keyword_rank
+        item.score += 1.0 / (RRF_K + rank)
+    ordered = sorted(merged.values(), key=lambda c: c.score, reverse=True)
+    return ordered[:k]
 
 
 async def search_chunks(
@@ -24,42 +138,10 @@ async def search_chunks(
     question: str,
     k: int = 5,
 ) -> list[RetrievalChunk]:
-    """Search one organization's chunks for the ones closest to the question.
-
-    The explicit organization_id filter is defence in depth: RLS would also hide
-    other organizations' rows, but this query must be safe even without RLS.
-    """
-    # Embed the question
-    if not question:
+    """Hybrid search over one organization's chunks; returns at most k, best first."""
+    if not question.strip():
         return []
-    [query_vector] = await embed_texts([question])
-    distance = DocumentChunk.embedding.cosine_distance(query_vector)
-    result = await db.execute(
-        select(
-            DocumentChunk.id.label("chunk_id"),
-            DocumentChunk.document_id.label("document_id"),
-            Document.filename.label("document_filename"),
-            DocumentChunk.chunk_index.label("chunk_index"),
-            DocumentChunk.text.label("chunk_text"),
-            distance.label("distance"),
-        )
-        .join(Document, Document.id == DocumentChunk.document_id)
-        .where(
-            DocumentChunk.organization_id == org_id,
-            Document.organization_id == org_id,
-            DocumentChunk.embedding.is_not(None),
-        )
-        .order_by(distance)
-        .limit(k)
-    )
-    return [
-        RetrievalChunk(
-            chunk_id=row.chunk_id,
-            document_id=row.document_id,
-            document_filename=row.document_filename,
-            chunk_index=row.chunk_index,
-            chunk_text=row.chunk_text,
-            distance=row.distance,
-        )
-        for row in result
-    ]
+    candidates = max(k * 4, 20)
+    vector_hits = await _vector_search(db, org_id, question, candidates)
+    keyword_hits = await _keyword_search(db, org_id, question, candidates)
+    return rrf_fuse(vector_hits, keyword_hits, k)
