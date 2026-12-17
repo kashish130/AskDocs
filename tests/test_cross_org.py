@@ -56,8 +56,8 @@ async def _assert_ask_isolated(client: AsyncClient, s: dict[str, Any]) -> None:
     body = resp.json()
     assert "50 dollars" not in body["answer"]
     assert "Bluebird" not in body["answer"]
-    assert {src["document_filename"] for src in body["sources"]} <= {"b.txt"}
-    assert all("Bluebird" not in src["text"] for src in body["sources"])
+    assert {src["document_filename"] for src in body["citations"]} <= {"b.txt"}
+    assert all("Bluebird" not in src["text"] for src in body["citations"])
 
 
 async def test_ask_never_uses_other_org_chunks(client: AsyncClient, login_as: Login) -> None:

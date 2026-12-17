@@ -4,6 +4,10 @@ import os
 import pytest
 from reportlab.pdfgen import canvas
 
+from app import rag
+from app.llm import NOT_FOUND_ANSWER
+from app.rag import cited_numbers
+
 pytestmark = pytest.mark.anyio
 
 requires_groq = pytest.mark.skipif(
@@ -54,8 +58,49 @@ async def test_ask_answers_from_the_document(client, login_as) -> None:
 
     assert resp.status_code == 200
     body = resp.json()
+    assert body["found"] is True
     assert "50 dollars" in body["answer"]
-    assert body["sources"][0]["document_filename"] == "pricing.pdf"
+    assert "[1]" in body["answer"]
+    citation = body["citations"][0]
+    assert citation["n"] == 1
+    assert citation["document_filename"] == "pricing.pdf"
+    assert "50 dollars" in citation["text"]
+
+
+async def test_unrelated_question_is_not_found_without_calling_the_llm(
+    client, login_as, monkeypatch
+) -> None:
+    headers, org = await _org_with_doc(client, login_as, "alice@example.com", PRICING)
+
+    def no_llm():
+        raise AssertionError("the LLM must not be called when nothing is relevant")
+
+    monkeypatch.setattr(rag, "get_llm", no_llm)
+
+    resp = await client.post(
+        f"/orgs/{org['id']}/ask",
+        headers=headers,
+        json={"question": "What is the capital of France?"},
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body == {"answer": NOT_FOUND_ANSWER, "found": False, "citations": []}
+
+
+async def test_org_without_documents_gets_not_found(client, login_as) -> None:
+    headers = await login_as("alice@example.com")
+    org = (await client.post("/orgs", json={"name": "Empty"}, headers=headers)).json()
+
+    resp = await client.post(
+        f"/orgs/{org['id']}/ask", headers=headers, json={"question": "Pro plan cost?"}
+    )
+
+    assert resp.json()["found"] is False
+
+
+def test_cited_numbers_ignores_out_of_range_and_repeats() -> None:
+    assert cited_numbers("A [2] and B [1][2] and C [9] [0]", available=3) == [2, 1]
 
 
 async def test_ask_requires_membership(client, login_as) -> None:
@@ -111,4 +156,6 @@ async def test_real_llm_declines_unrelated_question(client, login_as, real_model
     )
 
     assert resp.status_code == 200
-    assert "paris" not in resp.json()["answer"].lower()
+    body = resp.json()
+    assert "paris" not in body["answer"].lower()
+    assert body["found"] is False

@@ -81,4 +81,4 @@ async def test_keyword_search_finds_exact_code_when_vectors_are_useless(
     )
 
     assert resp.status_code == 200
-    assert "ZX481" in resp.json()["sources"][0]["text"]
+    assert "ZX481" in resp.json()["citations"][0]["text"]

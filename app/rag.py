@@ -10,8 +10,9 @@ Their ranked lists are merged with Reciprocal Rank Fusion (RRF): a chunk scores
 Every query filters on organization_id explicitly (defence in depth, on top of RLS).
 """
 
+import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import Select, func, select
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.embeddings import content_words, embed_texts
+from app.llm import NOT_FOUND_ANSWER, Source, Turn, get_llm
 from app.models import Document, DocumentChunk
 
 RRF_K = 60
@@ -145,3 +147,80 @@ async def search_chunks(
     vector_hits = await _vector_search(db, org_id, question, candidates)
     keyword_hits = await _keyword_search(db, org_id, question, candidates)
     return rrf_fuse(vector_hits, keyword_hits, k)
+
+
+# --- Answering: retrieve, gate, generate, cite ---
+
+_CITATION = re.compile(r"\[(\d+)\]")
+
+
+@dataclass
+class Citation:
+    n: int  # the [n] marker used in the answer
+    document_id: uuid.UUID
+    document_filename: str
+    chunk_index: int
+    text: str
+
+
+@dataclass
+class RagAnswer:
+    answer: str
+    found: bool
+    citations: list[Citation] = field(default_factory=list)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+def cited_numbers(answer: str, available: int) -> list[int]:
+    """The [n] markers in the answer, in order of first use, ignoring made-up numbers."""
+    numbers = [int(m) for m in _CITATION.findall(answer)]
+    return [n for n in dict.fromkeys(numbers) if 1 <= n <= available]
+
+
+async def answer_question(
+    db: AsyncSession,
+    org_id: uuid.UUID,
+    question: str,
+    k: int = 5,
+    history: list[Turn] | None = None,
+    retrieval_query: str | None = None,
+) -> RagAnswer:
+    """Answer from this organization's documents only, with numbered citations.
+
+    If nothing relevant is found, the LLM is not called at all: we answer
+    "not found" directly (cheaper, and it cannot make something up).
+    """
+    chunks = await search_chunks(db, org_id, retrieval_query or question, k)
+    relevant = [c for c in chunks if c.is_relevant]
+    if not relevant:
+        return RagAnswer(answer=NOT_FOUND_ANSWER, found=False)
+
+    sources = [
+        Source(n=i, filename=c.document_filename, text=c.chunk_text)
+        for i, c in enumerate(relevant, start=1)
+    ]
+    result = await get_llm().answer(question, sources, history or [])
+    text = result.text.strip()
+    found = bool(text) and NOT_FOUND_ANSWER.lower() not in text.lower()
+    citations: list[Citation] = []
+    if found:
+        # If the model forgot to cite, fall back to every source it was given.
+        numbers = cited_numbers(text, len(relevant)) or list(range(1, len(relevant) + 1))
+        citations = [
+            Citation(
+                n=n,
+                document_id=relevant[n - 1].document_id,
+                document_filename=relevant[n - 1].document_filename,
+                chunk_index=relevant[n - 1].chunk_index,
+                text=relevant[n - 1].chunk_text,
+            )
+            for n in numbers
+        ]
+    return RagAnswer(
+        answer=text if found else NOT_FOUND_ANSWER,
+        found=found,
+        citations=citations,
+        prompt_tokens=result.prompt_tokens,
+        completion_tokens=result.completion_tokens,
+    )
