@@ -88,7 +88,8 @@ async def _recreate_test_db(admin_default_url: str) -> None:
 
 
 @pytest.fixture
-async def rls_client() -> AsyncIterator[AsyncClient]:
+async def rls_session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """A freshly migrated RLS test database; sessions connect as askdocs_app."""
     # 1. Build URLs targeting the RLS test db
     admin_default_url = make_url(settings.database_url).set(database="postgres")
     admin_test_url = make_url(settings.database_url).set(database=RLS_TEST_DB)
@@ -103,10 +104,16 @@ async def rls_client() -> AsyncIterator[AsyncClient]:
 
     # 4. App engine connects as askdocs_app to the RLS test db(non superuser)
     app_engine = create_async_engine(app_test_url, poolclass=NullPool)
-    session_factory = async_sessionmaker(app_engine, expire_on_commit=False)
+    yield async_sessionmaker(app_engine, expire_on_commit=False)
+    await app_engine.dispose()
 
+
+@pytest.fixture
+async def rls_client(
+    rls_session_factory: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[AsyncClient]:
     async def override_get_db() -> AsyncIterator[AsyncSession]:
-        async with session_factory() as session:
+        async with rls_session_factory() as session:
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
@@ -115,7 +122,6 @@ async def rls_client() -> AsyncIterator[AsyncClient]:
         yield c
 
     app.dependency_overrides.clear()
-    await app_engine.dispose()
 
 
 @pytest.fixture

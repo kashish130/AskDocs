@@ -8,10 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.chunking import chunk_text
+from app.config import settings
 from app.db import get_db
-from app.embeddings import embed_texts
-from app.extraction import ExtractionError, extract_text
+from app.ingest import ingest_document
 from app.models import Document, DocumentChunk
 from app.permissions import OrgMember, TenantDb
 from app.storage import Storage, get_storage
@@ -39,6 +38,7 @@ class DocumentOut(BaseModel):
     content_type: str
     size_bytes: int
     content_hash: str
+    error: str | None = None
 
 
 class ChunkOut(BaseModel):
@@ -105,29 +105,11 @@ async def upload_document(
             "This document has already been uploaded",
         ) from None
 
-    # --- 5. Extract text and build chunks; a failure marks the document failed ---
+    # --- 5. Process now (inline), or leave it "queued" for the background worker ---
+    # --- 6. One commit saves everything together; on any error, remove the file ---
     try:
-        text = extract_text(data, content_type)
-        chunk_texts = chunk_text(text)
-    except (ExtractionError, ValueError) as e:
-        document.status = "failed"
-        document.error = str(e)[:500]
-    else:
-        embeddings = await embed_texts(chunk_texts)
-        for idx, (chunk_content, vector) in enumerate(zip(chunk_texts, embeddings, strict=True)):
-            db.add(
-                DocumentChunk(
-                    document_id=document.id,
-                    organization_id=ctx.org.id,
-                    chunk_index=idx,
-                    text=chunk_content,
-                    embedding=vector,
-                )
-            )
-        document.status = "ready"
-
-    # --- 6. One commit saves everything together ---
-    try:
+        if settings.ingest_mode == "inline":
+            await ingest_document(db, document, data)
         await db.commit()
     except Exception:
         await storage.delete(storage_key)
