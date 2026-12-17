@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from app.permissions import OrgMember, TenantDb
 from app.rag import RagAnswer, answer_question
+from app.usage import enforce_question_limits, record_question
 
 router = APIRouter(prefix="/orgs/{org_id}/ask", tags=["ask"])
 
@@ -53,5 +54,8 @@ def to_response(result: RagAnswer) -> AskResponse:
 
 @router.post("", response_model=AskResponse, status_code=status.HTTP_200_OK)
 async def ask(body: AskRequest, ctx: OrgMember, db: TenantDb) -> AskResponse:
+    await enforce_question_limits(db, ctx)
     result = await answer_question(db, ctx.org.id, body.question, k=body.k)
+    record_question(db, ctx, result)
+    await db.commit()
     return to_response(result)

@@ -1,6 +1,9 @@
+from dataclasses import replace
+
 import pytest
 from httpx import AsyncClient
 
+from app.usage import PLANS
 from evals.harness import (
     DEFAULT_DATASET,
     GoldenItem,
@@ -70,7 +73,12 @@ def test_summarize_rates() -> None:
 
 
 @pytest.mark.anyio
-async def test_full_eval_run_with_fake_models(client: AsyncClient) -> None:
+async def test_full_eval_run_with_fake_models(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The free plan allows 10 questions a minute; the golden set has more.
+    monkeypatch.setitem(PLANS, "free", replace(PLANS["free"], questions_per_minute=1000))
+
     report = await run_eval(client)
 
     s = report.summary

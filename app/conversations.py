@@ -20,6 +20,7 @@ from app.llm import Turn
 from app.models import Conversation, Message
 from app.permissions import OrgContext, OrgMember, TenantDb
 from app.rag import answer_question
+from app.usage import enforce_question_limits, record_question
 
 router = APIRouter(prefix="/orgs/{org_id}/conversations", tags=["conversations"])
 
@@ -147,6 +148,7 @@ async def ask_in_conversation(
     conversation_id: uuid.UUID, body: MessageCreate, ctx: OrgMember, db: TenantDb
 ) -> ExchangeOut:
     conversation = await _get_own_conversation(db, ctx, conversation_id)
+    await enforce_question_limits(db, ctx)
 
     previous = await _messages(db, ctx, conversation.id)
     history = [
@@ -189,6 +191,7 @@ async def ask_in_conversation(
     if conversation.title is None:
         conversation.title = body.question[:TITLE_LENGTH]
     conversation.updated_at = datetime.now(UTC)
+    record_question(db, ctx, result)
     await db.commit()
     return ExchangeOut(
         question=MessageOut.model_validate(question), answer=MessageOut.model_validate(answer)

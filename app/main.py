@@ -10,6 +10,7 @@ from app.conversations import router as conversations_router
 from app.db import get_db
 from app.documents import router as documents_router
 from app.orgs import router as orgs_router
+from app.usage import router as usage_router
 
 app = FastAPI()
 
@@ -25,3 +26,4 @@ app.include_router(orgs_router)
 app.include_router(documents_router)
 app.include_router(ask_router)
 app.include_router(conversations_router)
+app.include_router(usage_router)

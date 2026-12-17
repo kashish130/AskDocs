@@ -32,6 +32,7 @@ CONTENT_TYPES = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 DEFAULT_DATASET = Path(__file__).parent / "dataset"
+MAX_RATE_LIMIT_RETRIES = 3
 
 
 @dataclass
@@ -187,11 +188,16 @@ async def run_eval(
 
     results = []
     for item in items:
-        start = time.perf_counter()
-        resp = await client.post(
-            f"/orgs/{org_id}/ask", headers=headers, json={"question": item.question, "k": k}
-        )
-        latency_ms = (time.perf_counter() - start) * 1000
+        for _ in range(MAX_RATE_LIMIT_RETRIES + 1):
+            start = time.perf_counter()
+            resp = await client.post(
+                f"/orgs/{org_id}/ask", headers=headers, json={"question": item.question, "k": k}
+            )
+            latency_ms = (time.perf_counter() - start) * 1000
+            if resp.status_code != 429:
+                break
+            # Rate limited by the plan: wait as the server asks, then try again.
+            await asyncio.sleep(min(float(resp.headers.get("Retry-After", "5")), 60.0))
         if resp.status_code != 200:
             raise EvalSetupError(f"/ask failed for {item.id}: {resp.status_code} {resp.text}")
         results.append(score(item, resp.json(), latency_ms))

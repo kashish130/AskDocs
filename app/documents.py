@@ -14,6 +14,7 @@ from app.ingest import ingest_document
 from app.models import Document, DocumentChunk
 from app.permissions import OrgMember, TenantDb
 from app.storage import Storage, get_storage
+from app.usage import enforce_document_limit, record_upload
 
 router = APIRouter(prefix="/orgs/{org_id}/documents", tags=["documents"])
 Dbsession = Annotated[AsyncSession, Depends(get_db)]
@@ -61,6 +62,8 @@ async def upload_document(
             f"Unsupported file type: {content_type}",
         )
 
+    await enforce_document_limit(db, ctx)
+
     # --- 2. Read in blocks: enforce size limit, hash, keep the bytes ---
     hasher = hashlib.sha256()
     parts: list[bytes] = []
@@ -104,6 +107,7 @@ async def upload_document(
             status.HTTP_409_CONFLICT,
             "This document has already been uploaded",
         ) from None
+    record_upload(db, ctx)
 
     # --- 5. Process now (inline), or leave it "queued" for the background worker ---
     # --- 6. One commit saves everything together; on any error, remove the file ---
