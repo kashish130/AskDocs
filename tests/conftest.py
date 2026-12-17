@@ -17,6 +17,17 @@ from app.models import Base
 TEST_DB_URL = make_url(settings.database_url).set(database="askdocs_test")
 RLS_TEST_DB = "askdocs_rls_test"
 
+# Tests use the offline fakes: no model download, no API key, same result every run.
+# A test that needs the real models uses the `real_models` fixture.
+settings.embedding_backend = "fake"
+settings.llm_backend = "fake"
+
+
+@pytest.fixture
+def real_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "embedding_backend", "bge")
+    monkeypatch.setattr(settings, "llm_backend", "groq")
+
 
 @pytest.fixture
 def anyio_backend() -> str:

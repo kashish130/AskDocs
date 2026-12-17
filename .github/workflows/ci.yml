@@ -37,8 +37,9 @@ jobs:
         with:
           enable-cache: true
 
+      # Tests use the fake embedder and LLM, so torch / the model are not needed here.
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --no-group ml
 
       - name: Lint
         run: uv run ruff check .

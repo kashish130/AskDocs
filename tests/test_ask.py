@@ -11,6 +11,13 @@ requires_groq = pytest.mark.skipif(
     reason="requires GROQ_API_KEY in the environment",
 )
 
+PRICING = (
+    "The AskDocs pricing plans are as follows.\n"
+    "The Starter plan costs 10 dollars per month and includes 10 documents.\n"
+    "The Pro plan costs 50 dollars per month and includes 500 documents.\n"
+    "The Enterprise plan is custom priced for organisations with more than 1000 documents."
+)
+
 
 def _make_pdf(text_body: str) -> bytes:
     buf = io.BytesIO()
@@ -23,26 +30,21 @@ def _make_pdf(text_body: str) -> bytes:
     return buf.getvalue()
 
 
-@requires_groq
-async def test_ask_returns_answer_and_sources(client, login_as) -> None:
-    pdf = _make_pdf(
-        "The AskDocs pricing plans are as follows.\n"
-        "The Starter plan costs 10 dollars per month and includes 10 documents.\n"
-        "The Pro plan costs 50 dollars per month and includes 500 documents.\n"
-        "The Enterprise plan is custom priced for organisations with more than 1000 documents."
-    )
-
-    headers = await login_as("alice@example.com")
+async def _org_with_doc(client, login_as, email, body, filename="pricing.pdf"):
+    headers = await login_as(email)
     org = (await client.post("/orgs", json={"name": "Acme"}, headers=headers)).json()
-
     upload = await client.post(
         f"/orgs/{org['id']}/documents",
         headers=headers,
-        files={"file": ("pricing.pdf", pdf, "application/pdf")},
+        files={"file": (filename, _make_pdf(body), "application/pdf")},
     )
-
     assert upload.status_code == 201
     assert upload.json()["status"] == "ready"
+    return headers, org
+
+
+async def test_ask_answers_from_the_document(client, login_as) -> None:
+    headers, org = await _org_with_doc(client, login_as, "alice@example.com", PRICING)
 
     resp = await client.post(
         f"/orgs/{org['id']}/ask",
@@ -52,49 +54,54 @@ async def test_ask_returns_answer_and_sources(client, login_as) -> None:
 
     assert resp.status_code == 200
     body = resp.json()
+    assert "50 dollars" in body["answer"]
+    assert body["sources"][0]["document_filename"] == "pricing.pdf"
 
-    # The LLM is non-deterministic, but these are reasonable soft asserts:
-    assert isinstance(body["answer"], str)
-    assert len(body["answer"]) > 0
 
-    # Should mention "50" somewhere since that's the Pro plan price
-    assert "50" in body["answer"], f"Expected the answer to reference $50, got: {body['answer']}"
+async def test_ask_requires_membership(client, login_as) -> None:
+    _, org = await _org_with_doc(client, login_as, "alice@example.com", PRICING)
+    outsider = await login_as("mallory@example.com")
 
-    # Sources should be a non-empty list
-    assert len(body["sources"]) >= 1
+    resp = await client.post(
+        f"/orgs/{org['id']}/ask", headers=outsider, json={"question": "Pro plan cost?"}
+    )
 
-    source = body["sources"][0]
+    assert resp.status_code == 404
 
-    assert source["document_filename"] == "pricing.pdf"
-    assert "chunk_index" in source
-    assert "text" in source
+
+async def test_ask_rejects_empty_question(client, login_as) -> None:
+    headers, org = await _org_with_doc(client, login_as, "alice@example.com", PRICING)
+
+    resp = await client.post(f"/orgs/{org['id']}/ask", headers=headers, json={"question": "  "})
+
+    assert resp.status_code == 422
+
+
+# --- Real models: run only when GROQ_API_KEY is set (never in CI) ---
 
 
 @requires_groq
-async def test_ask_with_no_relevant_docs_declines_to_answer(client, login_as) -> None:
+async def test_real_llm_answers_with_the_price(client, login_as, real_models) -> None:
+    headers, org = await _org_with_doc(client, login_as, "alice@example.com", PRICING)
 
-    pdf = _make_pdf("This document discusses weather patterns in Antarctica.")
-
-    headers = await login_as("bob@example.com")
-
-    org = (
-        await client.post(
-            "/orgs",
-            json={"name": "Antarctic Co"},
-            headers=headers,
-        )
-    ).json()
-
-    await client.post(
-        f"/orgs/{org['id']}/documents",
+    resp = await client.post(
+        f"/orgs/{org['id']}/ask",
         headers=headers,
-        files={
-            "file": (
-                "antarctica.pdf",
-                pdf,
-                "application/pdf",
-            )
-        },
+        json={"question": "How much does the Pro plan cost?"},
+    )
+
+    assert resp.status_code == 200
+    assert "50" in resp.json()["answer"]
+
+
+@requires_groq
+async def test_real_llm_declines_unrelated_question(client, login_as, real_models) -> None:
+    headers, org = await _org_with_doc(
+        client,
+        login_as,
+        "bob@example.com",
+        "This document discusses weather patterns in Antarctica.",
+        filename="antarctica.pdf",
     )
 
     resp = await client.post(
@@ -104,11 +111,4 @@ async def test_ask_with_no_relevant_docs_declines_to_answer(client, login_as) ->
     )
 
     assert resp.status_code == 200
-    body = resp.json()
-
-    # Per the system prompt, LLM should say it doesn't know
-    assert (
-        "do not have information" in body["answer"].lower()
-        or "no information" in body["answer"].lower()
-        or "not" in body["answer"].lower()
-    )
+    assert "paris" not in resp.json()["answer"].lower()

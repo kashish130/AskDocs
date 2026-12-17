@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, status
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.groq_client import generate_answer
+from app.llm import Source, get_llm
 from app.permissions import TenantDb
 from app.rag import search_chunks
 
@@ -37,7 +37,12 @@ async def ask(
     db: TenantDb,
 ) -> AskResponse:
     retrieved = await search_chunks(db, body.question, k=body.k)
-    answer = await generate_answer(body.question, [r.chunk_text for r in retrieved])
+    llm_sources = [
+        Source(n=i, filename=r.document_filename, text=r.chunk_text)
+        for i, r in enumerate(retrieved, start=1)
+    ]
+    result = await get_llm().answer(body.question, llm_sources, history=[])
+    answer = result.text
     sources = [
         SourceOut(
             document_id=r.document_id,
