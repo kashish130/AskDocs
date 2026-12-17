@@ -4,14 +4,12 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
-from app.db import get_db
+from app.db import get_db, set_current_org
 from app.models import Membership, Organization, User
-
-TENANT_SESSION_KEY = "app.current_org"
 
 
 @dataclass
@@ -50,10 +48,7 @@ async def get_tenant_db(
     ctx: Annotated[OrgContext, Depends(get_org_context)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AsyncIterator[AsyncSession]:
-    await db.execute(
-        text("SELECT set_config('app.current_org', :org_id, true)"),
-        {"org_id": str(ctx.org.id)},
-    )
+    await set_current_org(db, ctx.org.id)
     yield db
 
 

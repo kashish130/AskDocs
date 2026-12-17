@@ -5,7 +5,7 @@ from fastapi import APIRouter, status
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.llm import Source, get_llm
-from app.permissions import TenantDb
+from app.permissions import OrgMember, TenantDb
 from app.rag import search_chunks
 
 router = APIRouter(prefix="/orgs/{org_id}/ask", tags=["ask"])
@@ -34,9 +34,10 @@ class AskResponse(BaseModel):
 @router.post("", response_model=AskResponse, status_code=status.HTTP_200_OK)
 async def ask(
     body: AskRequest,
+    ctx: OrgMember,
     db: TenantDb,
 ) -> AskResponse:
-    retrieved = await search_chunks(db, body.question, k=body.k)
+    retrieved = await search_chunks(db, ctx.org.id, body.question, k=body.k)
     llm_sources = [
         Source(n=i, filename=r.document_filename, text=r.chunk_text)
         for i, r in enumerate(retrieved, start=1)

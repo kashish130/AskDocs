@@ -20,10 +20,15 @@ class RetrievalChunk:
 
 async def search_chunks(
     db: AsyncSession,
+    org_id: uuid.UUID,
     question: str,
     k: int = 5,
 ) -> list[RetrievalChunk]:
-    """Search for the most relevant document chunks based on the question."""
+    """Search one organization's chunks for the ones closest to the question.
+
+    The explicit organization_id filter is defence in depth: RLS would also hide
+    other organizations' rows, but this query must be safe even without RLS.
+    """
     # Embed the question
     if not question:
         return []
@@ -39,7 +44,11 @@ async def search_chunks(
             distance.label("distance"),
         )
         .join(Document, Document.id == DocumentChunk.document_id)
-        .where(DocumentChunk.embedding != None)  # noqa: E711
+        .where(
+            DocumentChunk.organization_id == org_id,
+            Document.organization_id == org_id,
+            DocumentChunk.embedding.is_not(None),
+        )
         .order_by(distance)
         .limit(k)
     )
