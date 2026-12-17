@@ -200,7 +200,7 @@ async def test_upload_embeds_chunks(client, login_as) -> None:
     finally:
         await engine.dispose()
 
-        assert len(embeddings) >= 1
-        for emb in embeddings:
-            assert emb is not None
-            assert len(emb) == 384
+    assert len(embeddings) >= 1
+    for emb in embeddings:
+        assert emb is not None
+        assert len(emb) == 384
