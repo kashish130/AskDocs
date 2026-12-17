@@ -107,7 +107,13 @@ class FakeLLM:
                 score = len(wanted & set(content_words(sentence)))
                 if score > best_score:
                     best_score, best_sentence, best_n = score, sentence.strip(), source.n
-        text = f"{best_sentence} [{best_n}]" if best_score else NOT_FOUND_ANSWER
+        # One shared generic word ("company") is not evidence: need two (or all, if fewer).
+        needed = min(2, len(wanted))
+        text = (
+            f"{best_sentence} [{best_n}]"
+            if best_score and best_score >= needed
+            else NOT_FOUND_ANSWER
+        )
         prompt = build_user_prompt(question, sources)
         return LLMResult(
             text=text,
