@@ -56,5 +56,14 @@ jobs:
       - name: Create test database
         run: psql -h localhost -U askdocs -d askdocs -c "CREATE DATABASE askdocs_test;"
 
-      - name: Run tests
+      - name: Run tests (includes the offline golden-set evaluation)
         run: uv run pytest -v
+
+  docker:
+    # Proves the production image still builds (CPU torch + baked-in embedding model).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t askdocs:ci .

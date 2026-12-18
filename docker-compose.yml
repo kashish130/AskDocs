@@ -1,3 +1,17 @@
+# Local "production-like" stack: database, one-off migrations, API and worker.
+#   docker compose up --build
+# Needs .env (copy .env.example). The API is then on http://localhost:8000/docs
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    APP_DATABASE_URL: postgresql+asyncpg://askdocs_app:${ASKDOCS_APP_PASSWORD:-askdocs_app_dev}@db:5432/${POSTGRES_DB}
+    STORAGE_DIR: /app/uploads
+    INGEST_MODE: queue
+  volumes:
+    - uploads:/app/uploads
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -14,15 +28,41 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-  api:
-    build: .
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-    ports:
-      - "8000:8000"
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
     depends_on:
       db:
         condition: service_healthy
+
+  api:
+    <<: *app
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
+  uploads:
