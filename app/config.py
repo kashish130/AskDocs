@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     embedding_backend: Literal["bge", "fake"] = "bge"
     llm_backend: Literal["groq", "fake"] = "groq"
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
 
     # --- Retrieval ---
     # A chunk counts as relevant if its cosine distance is at most this,

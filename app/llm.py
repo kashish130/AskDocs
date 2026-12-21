@@ -32,6 +32,17 @@ SYSTEM_PROMPT = (
 )
 
 
+# Models cite in different styles: gpt-oss writes 【1】, some write the full-width ［1］.
+_ODD_CITATION = re.compile(r"[\u3010\uff3b]\s*(\d+)\s*[\u3011\uff3d]")
+# Narrow / non-breaking spaces some models emit around numbers ("$50\u202fper month").
+_ODD_SPACES = str.maketrans({"\u202f": " ", "\u00a0": " ", "\u2009": " "})
+
+
+def normalize_answer(text: str) -> str:
+    """Turn any citation style into [n] and odd spaces into plain ones."""
+    return _ODD_CITATION.sub(r"[\1]", text.translate(_ODD_SPACES)).strip()
+
+
 class LLMUnavailableError(Exception):
     """The answer model cannot be reached right now (the API returns 503)."""
 
@@ -96,7 +107,7 @@ class GroqLLM:
             raise LLMUnavailableError(f"Groq request failed: {type(e).__name__}") from e
         usage = response.usage
         return LLMResult(
-            text=(response.choices[0].message.content or "").strip(),
+            text=normalize_answer(response.choices[0].message.content or ""),
             prompt_tokens=usage.prompt_tokens if usage else 0,
             completion_tokens=usage.completion_tokens if usage else 0,
         )

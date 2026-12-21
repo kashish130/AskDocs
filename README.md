@@ -11,7 +11,7 @@ accuracy score.
   into overlapping chunks and embedded with `BAAI/bge-small-en-v1.5`.
 - **Hybrid retrieval**: pgvector cosine search and Postgres full-text search, merged
   with Reciprocal Rank Fusion.
-- **Answers with citations**: the LLM (Llama 3.3 70B on Groq) sees numbered sources and
+- **Answers with citations**: the LLM (`openai/gpt-oss-120b` on Groq, set by `GROQ_MODEL`) sees numbered sources and
   cites them as `[1]`. If nothing relevant is found, AskDocs answers *"I could not find the
   answer in your organization's documents."* without calling the LLM.
 - **Saved conversations**: follow-up questions with history. Private to the user.

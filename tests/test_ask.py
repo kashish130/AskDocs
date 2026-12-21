@@ -5,7 +5,7 @@ import pytest
 from reportlab.pdfgen import canvas
 
 from app import rag
-from app.llm import NOT_FOUND_ANSWER
+from app.llm import NOT_FOUND_ANSWER, normalize_answer
 from app.rag import cited_numbers
 
 pytestmark = pytest.mark.anyio
@@ -159,3 +159,9 @@ async def test_real_llm_declines_unrelated_question(client, login_as, real_model
     body = resp.json()
     assert "paris" not in body["answer"].lower()
     assert body["found"] is False
+
+
+def test_normalize_answer_unifies_citation_styles_and_spaces() -> None:
+    raw = "The Pro plan costs\u202f$50\u202fper month\u30101\u3011 and more\uff3b 2 \uff3d."
+
+    assert normalize_answer(raw) == "The Pro plan costs $50 per month[1] and more[2]."
