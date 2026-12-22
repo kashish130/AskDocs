@@ -70,6 +70,18 @@ and run the worker in a second terminal:
 uv run python -m app.worker
 ```
 
+### Web app (frontend)
+
+With the API running, start the Next.js app in a second terminal:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Then open http://localhost:3000. See [frontend/README.md](frontend/README.md) for details.
+
 ### Full stack in Docker
 
 ```powershell
