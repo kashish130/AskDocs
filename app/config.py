@@ -14,10 +14,26 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 30
 
+    # --- File storage ---
+    # local: files go in storage_dir on this machine.
+    # s3:    files go in an S3-compatible bucket (e.g. Cloudflare R2), so the API and
+    #        the worker can run on different machines and share the same files.
+    storage_backend: Literal["local", "s3"] = "local"
     storage_dir: str = "uploads"
+    s3_bucket: str = ""
+    # R2: https://<ACCOUNT_ID>.r2.cloudflarestorage.com (leave empty for AWS S3 itself)
+    s3_endpoint_url: str = ""
+    s3_region: str = "auto"  # R2 uses "auto"; AWS needs a real region such as eu-west-1
+    # Leave both empty to use boto3's usual lookup (AWS_* variables, an IAM role, ...).
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
 
     # --- Model providers: "fake" ones need no download and no API key (used by tests/CI) ---
-    embedding_backend: Literal["bge", "fake"] = "bge"
+    # bge:        the model runs inside this process (needs the ml dependency group).
+    # cloudflare: the same model, run by Cloudflare Workers AI over HTTPS (no torch here).
+    embedding_backend: Literal["bge", "cloudflare", "fake"] = "bge"
+    cf_account_id: str = ""
+    cf_api_token: str = ""
     llm_backend: Literal["groq", "fake"] = "groq"
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"

@@ -200,6 +200,41 @@ async def test_llm_outage_returns_503(
     assert "Retry-After" in resp.headers
 
 
+async def test_embedding_outage_on_ask_returns_503(
+    client: AsyncClient, login_as: Login, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers, org_id = await _org(client, login_as)
+    await _upload(client, headers, org_id, b"The Pro plan costs 50 dollars.")
+    monkeypatch.setattr(settings, "embedding_backend", "cloudflare")
+    monkeypatch.setattr(settings, "cf_api_token", "")  # unreachable embedding service
+
+    resp = await client.post(
+        f"/orgs/{org_id}/ask", headers=headers, json={"question": "Pro plan cost?"}
+    )
+
+    assert resp.status_code == 503
+    assert "Retry-After" in resp.headers
+
+
+async def test_embedding_outage_on_upload_returns_503(
+    client: AsyncClient, login_as: Login, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers, org_id = await _org(client, login_as)
+    monkeypatch.setattr(settings, "ingest_mode", "inline")  # embed inside the request
+    monkeypatch.setattr(settings, "embedding_backend", "cloudflare")
+    monkeypatch.setattr(settings, "cf_api_token", "")
+
+    resp = await client.post(
+        f"/orgs/{org_id}/documents",
+        headers=headers,
+        files={"file": ("notes.txt", b"Some text to embed.", "text/plain")},
+    )
+
+    assert resp.status_code == 503
+    listed = await client.get(f"/orgs/{org_id}/documents", headers=headers)
+    assert listed.json() == []  # nothing half-saved
+
+
 async def test_security_headers_and_request_id(client: AsyncClient) -> None:
     resp = await client.get("/health", headers={"X-Request-ID": "abc123"})
 

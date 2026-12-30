@@ -15,16 +15,18 @@ dependencies = [
     "python-docx>=1.1.0",
     "pgvector>=0.3.0",
     "openai>=1.50.0",
+    "httpx>=0.28.1",
+    "boto3>=1.38",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
     "mypy>=2.4.0",
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",
     "ruff>=0.17.0",
     "reportlab>=4.0.0",
+    "boto3-stubs[s3]>=1.38",
 ]
 # The real embedding model (pulls in torch). CI skips it with --no-group ml.
 ml = [
