@@ -1,0 +1,15 @@
+{"id": "leave-01", "question": "How many days of paid annual leave does a full-time employee get?", "answerable": true, "expected_document": "leave-policy.md", "expected_answer_contains": ["24 days"]}
+{"id": "leave-02", "question": "How many unused annual leave days can be carried over into the next year?", "answerable": true, "expected_document": "leave-policy.md", "expected_answer_contains": ["5 days"]}
+{"id": "leave-03", "question": "When is a medical certificate required for sick leave?", "answerable": true, "expected_document": "leave-policy.md", "expected_answer_contains": ["3 consecutive days"]}
+{"id": "leave-04", "question": "How many weeks of paid parental leave do non-birth parents receive?", "answerable": true, "expected_document": "leave-policy.md", "expected_answer_contains": ["8 weeks"]}
+{"id": "expense-01", "question": "Within how many days must expense claims be submitted?", "answerable": true, "expected_document": "expense-policy.md", "expected_answer_contains": ["30 days"]}
+{"id": "expense-02", "question": "What is the hotel limit per night in London?", "answerable": true, "expected_document": "expense-policy.md", "expected_answer_contains": ["220 euros"]}
+{"id": "expense-03", "question": "What is the daily meal allowance during business travel?", "answerable": true, "expected_document": "expense-policy.md", "expected_answer_contains": ["60 euros"]}
+{"id": "expense-04", "question": "Is alcohol reimbursed?", "answerable": true, "expected_document": "expense-policy.md", "expected_answer_contains": ["never"]}
+{"id": "expense-05", "question": "Which expense claims need finance director approval?", "answerable": true, "expected_document": "expense-policy.md", "expected_answer_contains": ["2000 euros"]}
+{"id": "it-01", "question": "How long must passwords be?", "answerable": true, "expected_document": "it-security.md", "expected_answer_contains": ["14 characters"]}
+{"id": "it-02", "question": "How quickly must lost or stolen devices be reported?", "answerable": true, "expected_document": "it-security.md", "expected_answer_contains": ["1 hour"]}
+{"id": "it-03", "question": "What is the IT helpdesk extension?", "answerable": true, "expected_document": "it-security.md", "expected_answer_contains": ["4040"]}
+{"id": "none-01", "question": "What is the capital of France?", "answerable": false, "expected_document": null, "expected_answer_contains": []}
+{"id": "none-02", "question": "Who won the football world cup in 2018?", "answerable": false, "expected_document": null, "expected_answer_contains": []}
+{"id": "none-03", "question": "What is the company's stock price today?", "answerable": false, "expected_document": null, "expected_answer_contains": []}

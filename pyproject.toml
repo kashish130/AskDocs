@@ -14,7 +14,6 @@ dependencies = [
     "pypdf>=5.0.0",
     "python-docx>=1.1.0",
     "pgvector>=0.3.0",
-    "sentence-transformers>3.4.0",
     "openai>=1.50.0",
 ]
 
@@ -27,6 +26,23 @@ dev = [
     "ruff>=0.17.0",
     "reportlab>=4.0.0",
 ]
+# The real embedding model (pulls in torch). CI skips it with --no-group ml.
+ml = [
+    "sentence-transformers>3.4.0",
+    "torch>=2.5.0",
+]
+
+[tool.uv]
+default-groups = ["dev", "ml"]
+
+# Always take torch from the CPU-only index: no multi-GB CUDA libraries.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
@@ -37,7 +53,13 @@ select = ["E", "F", "I", "B", "UP"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["app"]
+files = ["app", "evals"]
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# Not installed in CI (ml group is skipped there).
+module = ["sentence_transformers", "sentence_transformers.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
