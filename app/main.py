@@ -15,6 +15,7 @@ from app.config import settings
 from app.conversations import router as conversations_router
 from app.db import get_db
 from app.documents import router as documents_router
+from app.embeddings import EmbeddingUnavailableError
 from app.llm import LLMUnavailableError
 from app.orgs import router as orgs_router
 from app.usage import router as usage_router
@@ -57,14 +58,24 @@ async def request_id_and_security_headers(
     return response
 
 
-@app.exception_handler(LLMUnavailableError)
-async def llm_unavailable(request: Request, exc: LLMUnavailableError) -> JSONResponse:
-    logger.warning("LLM unavailable: %s", exc)
+def _unavailable(detail: str) -> JSONResponse:
     return JSONResponse(
-        {"detail": "The answer service is temporarily unavailable, please try again"},
+        {"detail": detail},
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         headers={"Retry-After": "10"},
     )
+
+
+@app.exception_handler(LLMUnavailableError)
+async def llm_unavailable(request: Request, exc: LLMUnavailableError) -> JSONResponse:
+    logger.warning("LLM unavailable: %s", exc)
+    return _unavailable("The answer service is temporarily unavailable, please try again")
+
+
+@app.exception_handler(EmbeddingUnavailableError)
+async def embedding_unavailable(request: Request, exc: EmbeddingUnavailableError) -> JSONResponse:
+    logger.warning("Embedding service unavailable: %s", exc)
+    return _unavailable("The search service is temporarily unavailable, please try again")
 
 
 @app.get("/health")

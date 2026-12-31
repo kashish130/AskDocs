@@ -2,7 +2,11 @@
 #   docker compose up --build
 # Needs .env (copy .env.example). The API is then on http://localhost:8000/docs
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:
+      # Full image (torch + built-in model) unless you set INSTALL_ML=false.
+      INSTALL_ML: ${INSTALL_ML:-true}
   env_file: .env
   environment:
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}

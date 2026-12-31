@@ -91,6 +91,27 @@ docker compose up --build
 This starts the database, runs the migrations once, then starts the API (port 8000) and the
 worker. The image contains CPU-only PyTorch and has the embedding model built in.
 
+### Slim image and cloud services (for small hosts)
+
+The full image is about 2.5 GB because of PyTorch. For a host with little memory or disk,
+build the slim image (about 480 MB) and let Cloudflare run the embedding model:
+
+```powershell
+docker build --build-arg INSTALL_ML=false -t askdocs:slim .
+```
+
+| Setting | Values | What it changes |
+|---|---|---|
+| `EMBEDDING_BACKEND` | `bge` (default), `cloudflare`, `fake` | `cloudflare` calls Workers AI for the same model, `@cf/baai/bge-small-en-v1.5` (needs `CF_ACCOUNT_ID`, `CF_API_TOKEN`) |
+| `STORAGE_BACKEND` | `local` (default), `s3` | `s3` keeps uploads in an S3-compatible bucket such as Cloudflare R2 (needs `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`) |
+
+The slim image needs `EMBEDDING_BACKEND=cloudflare`: with `bge` it stops with a clear error
+on the first upload or question. The Cloudflare backend asks for CLS pooling and normalises
+the vectors, as the local model does, so the two should give very close vectors. Close is not
+identical, though: for best results, keep one backend for the life of a database (or upload
+the documents again after switching).
+With Compose, `$env:INSTALL_ML = "false"` before `docker compose up --build` gives the slim stack.
+
 ## API overview
 
 | Method | Path | Who |
