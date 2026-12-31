@@ -51,6 +51,10 @@ sentence-transformers (embeddings), Groq (LLM).
 - SECURITY DEFINER functions skip FORCE'd RLS only if the owner is superuser or BYPASSRLS.
 - In async SQLAlchemy, reading an expired attribute lazy-loads and fails: use
   `__mapper_args__ = {"eager_defaults": True}` to get server defaults at flush.
+- Workers AI bge models default to MEAN pooling; the original model uses CLS. Always send
+  `"pooling": "cls"`, or Cloudflare vectors won't match the locally made ones.
+- Next.js rewrite proxy defaults: 10 MB body limit and a short timeout. Raised in
+  frontend/next.config.ts (`proxyClientMaxBodySize`, `proxyTimeout`).
 
 ## Current status (backend complete, Dec 2026; branch `complete-backend`, not merged yet)
 DONE: everything below, with tests (122 passing; ruff + mypy clean):
@@ -69,6 +73,10 @@ DONE: everything below, with tests (122 passing; ruff + mypy clean):
   + SKIP LOCKED; retries with back-off.
 - Eval harness: evals/ (golden set, `python -m evals.run`), also runs in pytest.
 - docker-compose: db, migrate, api, worker.
+- Frontend (branch `frontend`): Next.js app in frontend/, proxies /api/* to the backend.
+- Cloud backends (branch `cloud-backends`): EMBEDDING_BACKEND=cloudflare (Workers AI,
+  CF_ACCOUNT_ID/CF_API_TOKEN), STORAGE_BACKEND=s3 (boto3, R2), Docker
+  `--build-arg INSTALL_ML=false` slim image (~480 MB, needs EMBEDDING_BACKEND=cloudflare).
 
 NEXT (one at a time): review/merge the branch, run the eval with real models and tune
 MAX_VECTOR_DISTANCE, frontend, real deployment, case study.
